@@ -146,6 +146,37 @@ node local/tools/install-rpg-maker.mjs install "<游戏根目录>"
 - 不提供 OCR 回退；读不到的游戏会明说未支持，不偷偷截图识字。
 - Windows 10 19045 已实测：普通桌面权限启动时 WGC 能抓后台窗口；受限子进程里会报 `GraphicsCaptureItem` 转换失败，换普通权限重启即可，不是系统隐私权限被关。Windows 10 不支持关闭捕获边框（不要传 `draw_border=False`）。独占全屏不保证能抓，抓不到时只返回提示，不会发错图或强退。
 
+## 可选的窗口级截图（Windows Graphics Capture）
+
+`game_screenshot` 优先用 Windows Graphics Capture 直接抓游戏窗口。装了下面的可选组件后，普通窗口被聊天窗盖住时也能截；它只影响截图，不影响读原文、叫醒和聊天。不装或装失败时，仍会退回“游戏窗口需在前台”的裁屏。
+
+**需要什么**：Windows 电脑、Python 3.9 或更新版本（独立安装的 Python 也可以），以及能从网上安装 Python 包。项目**不上传** Python、`windows-capture`、numpy、opencv 这些大依赖；安装后它们落在项目的 `local\third_party\py-windows-capture`，已被 `.gitignore` 排除，不会进 Git。
+
+在仓库根目录的 PowerShell 里安装（如果 `local\third_party\py-windows-capture` 已经存在，就跳过安装）：
+
+```powershell
+$py = (py -3 -c "import sys; print(sys.executable)")
+& $py -m pip install --target local\third_party\py-windows-capture -r local\eyes\requirements-capture.txt
+```
+
+如果系统没有 `py` 命令，就把第一行换成 Python 解释器的完整路径，例如：
+
+```powershell
+$py = "<你的 Python 路径>\python.exe"
+```
+
+然后让陪玩程序找到这个 Python：
+
+```powershell
+$env:COPLAY_PYTHON = $py
+node local\app.mjs
+```
+
+- `$env:COPLAY_PYTHON` 只在当前 PowerShell 窗口有效。想以后双击 `启动陪玩.cmd` 也自动找到，需要把 `COPLAY_PYTHON` 加到 Windows 的用户环境变量，值填 `python.exe` 的完整路径，然后新开窗口再启动。
+- 如果本机装了 DSH，程序也会尝试用它自带的 Python；已经装过组件时不用重复安装。
+- **要用普通桌面权限启动**。在 DSH 等工具的受限终端子进程里，Windows 会拒绝按窗口捕获并报 `GraphicsCaptureItem` 转换失败；这不是系统隐私权限被关。
+- 安装组件时联网下载；装好后截图不需要联网。本项目的截图不做 OCR（从图片识字），抓不到会明确报错，不会退回识字。
+
 ## 开发与测试
 
 ```powershell
