@@ -1,0 +1,175 @@
+# Coplay Local · 给 Aru 用的本地文字游戏陪玩版
+
+> **代码作者**：本项目的代码由 DeepSeek Harness 中的 DeepSeek 模型（deepseek-flash）编写。
+> 需求提出、验收和部署由项目所有者完成。
+> 本项目基于开源项目 [CabowithKai/coplay](https://github.com/CabowithKai/coplay) 的 MIT 代码继续改造；原项目部分及其许可见 [CREDITS.md](CREDITS.md) 与 [LICENSE](LICENSE)。
+
+它让 **Aru 里原本的 AI 搭档**陪玩家玩电脑上的文字游戏。
+
+- **读游戏原文，不靠 OCR。** 从 Ren'Py、Unity 等游戏的文本入口拿台词、旁白和选项。
+- **按累计剧情主动叫醒。** 默认攒够 8 条完整台词或约 400 字，或在选项、结局时，通过 Aru Host 的触发器叫醒原来的 AI 搭档；由搭档决定要不要说话。
+- **不重造 AI。** 人设、记忆和聊天都留在 Aru，电脑这边只提供 MCP 工具和一段短文案。
+- **按需截图。** 搭档想看立绘、CG 或现在的画面时，调用 `game_screenshot`；返回游戏窗口原图，不做文字识别，也不另送识图模型。
+- **电脑聊天窗。** 本机小窗可输入、看回复；回复通过同一个 Aru 对话框往返。
+- **本地运行。** 不经过公网服务器；截图和游戏原文只交给已连接的 Aru 对话。
+
+当前实际验证过：**Ren'Py 8.5.3 的《WelcomeHome》本篇**（开着实时翻译器也能读到原文）、**Unity 2021.3 的《月华辉映之刻》**（读原文、自动叫醒、搭档回信、MCP 截图），以及 **RPG Maker MV 的《WelcomeHome: Once Upon a Time》第二部**（翻译器开着时读原文，名字、选项、选择结果都能取到）。
+
+---
+
+## 它需要什么
+
+- Windows 10／11。
+- Node.js 20 或更新版本。
+- 手机端 Aru，已装好并连着原来的搭档。
+- 一份 Aru Host 的文字触发器发送凭据（在 Aru 里新建，见下文）。
+- 游戏本体和正版账号。各游戏是否支持见下面“游戏读取桥”。
+
+不需要云端服务器、不需要自备大模型 API Key，也不要求安装翻译器；如果某游戏需要翻译器才能看懂，它照常可以同时开，但我们的项目不调用它。
+
+## 启动电脑窗
+
+在这个仓库根目录打开终端：
+
+```powershell
+node local/app.mjs
+```
+
+也可以在资源管理器里双击 `启动陪玩.cmd`。
+
+看到 `电脑聊天窗：http://127.0.0.1:8766/` 后，用电脑浏览器打开它。**这个窗口只绑定本机地址，不要把端口转到公网。**
+
+首次启动会生成：
+
+- 本机的 MCP 口令（保存在 `local/state/config.local.json`，这个文件不进 Git）
+- 空白的进度与聊天缓存
+
+## 在 Aru 里接上
+
+### 1. 新建 Aru Host 触发器
+
+在手机 Aru 里新建一个只给这套陪玩用的 Host 文字触发器，并让它指向要陪玩的原始对话。不要复用别的项目的触发器。
+
+复制它的**发送凭据**，在电脑窗的 **设置 → 接上 Aru → 保存凭据** 里粘贴。保存后不会回显；界面只显示“已设置”。
+
+### 2. 给 Aru 加 MCP 服务
+
+在电脑窗同一处有“给手机 Aru 的 MCP 地址”。在 Aru 的 MCP 服务设置里新增一个 **Streamable HTTP** 服务：
+
+- **地址**：复制不带口令的纯地址，例如 `http://<电脑局域网IP>:8765/mcp`
+- **请求头／Headers**：名称 `Authorization`，值用电脑窗的“复制请求头”按钮取得（已经包含 `Bearer `）
+
+电脑和手机要在同一个 Wi-Fi。Windows 防火墙若询问，只允许“专用网络”。手机上的 `127.0.0.1` 指的是手机自己，不能用；电脑窗会自动略过 WSL、虚拟网卡这类没用的地址。
+
+> 兼容旧方式：网址也可以带 `?token=<口令>`。但这样口令可能进入浏览记录或访问日志，优先用请求头。
+
+接上后 Aru 里应该能看到 4 个工具：`game_read`、`game_screenshot`、`game_reply`、`game_quiet`。
+
+### 3. 把世界书交给搭档
+
+电脑窗 **设置 → 叫醒的三句话** 下面有一个 **复制世界书** 按钮。把复制出来的整段贴进 Aru 的世界书：
+
+- 世界书只在陪玩时开启；
+- 它告诉搭档：哪三种短句是电脑窗发出的、什么时候调用哪个工具、读完可以自己决定说不说话、不要向玩家提工具和规则；
+- 如果修改了那三句情境文案，请再复制一次世界书，让它们保持一致。
+
+世界书里默认的三句是：
+
+1. 游戏内容更新：`（游戏内容更新啦）`
+2. 手动叫搭档来看：`（游戏中叫你）`
+3. 电脑窗说话：`（在游戏聊天窗和你说话）：` + 原文
+
+默认文案使用通用称呼，可在设置里改成你和搭档惯用的叫法。
+
+## 游戏读取桥
+
+### Ren'Py（较通用）
+
+用官方 Ren'Py 回调读取台词、名字、选项与选择，不需要改游戏剧本或存档。
+
+```powershell
+node local/tools/install-renpy.mjs install "<游戏根目录>"
+```
+
+命令会在该游戏的 `game/` 里新增一个 `zz_coplay_local_bridge.rpy`。启动游戏后它会写本地事件文件；重启游戏生效。
+
+卸载：
+
+```powershell
+node local/tools/install-renpy.mjs remove "<游戏根目录>"
+```
+
+卸载时会一并清掉编译出来的同名 `.rpyc`。同一套桥适用于 Ren'Py 8.x 的大多数游戏，但每款仍建议先看一次实机结果。
+
+### Unity：《月华辉映之刻》
+
+这是一套月华专用的只读读取插件，**不是通用 Unity 支持**：
+
+- 需要 BepInEx 5.4.23.6（x64，MIT）；
+- 插件源码在 `local/adapters/unity-month/`；
+- 它只读 `Dialog.Content`、`Dialog.Nickname` 和选项文本，等文字稳定后写事件，不替玩家点击、不改存档、不碰 Steam 成就接口；
+- 游戏要从正常启动的 Steam 启动，Steam 本身不要在受限环境下跑。
+
+安装时把 BepInEx 的 `winhttp.dll`、`doorstop_config.ini`、`BepInEx/` 放到游戏根目录，再把编译出的 `CoplayMonthBridge.dll` 和一个写着本地事件文件路径的 `coplay-event-path.txt` 放进 `BepInEx/plugins/CoplayMonthBridge/`。卸载只需删除这次新增的 `BepInEx/`、`winhttp.dll`、`doorstop_config.ini`；如果游戏本来就有 BepInEx，只删除 `BepInEx/plugins/CoplayMonthBridge/`。
+
+### RPG Maker MV：《WelcomeHome: Once Upon a Time》第二部
+
+这套桥专门适配第二部用的消息插件（Yanfly/YEP、VN_MessageUI、SS_Language 等），不是所有 RPG Maker MV 游戏都能直接用：
+
+```powershell
+node local/tools/install-rpg-maker.mjs install "<游戏根目录>"
+```
+
+它只在 `www/index.html` 里加一行脚本引用，并新增 `www/js/zz_coplay_bridge.js`；不改存档或译文。桥在消息开始时读 `$gameMessage` 的**原文来源**（`ssSourceText()`/`_ssChoicesRaw`），不是屏幕上已翻译的字符串；并记录选项列表和玩家实际选择。测试时同样要让 RenpyThief 正常开着并启动游戏。卸载用同一条命令把 `install` 换成 `remove`。
+
+### 其它引擎
+
+其它 RPG Maker MZ/MV 游戏、Godot 和其它 Unity 游戏还没做读取桥。不要按引擎名猜兼容，判断顺序和已有经验写在 [docs/adding-games.md](docs/adding-games.md)。添加新游戏时先看那份文档。
+
+## 陪玩时是什么样
+
+- 游戏原文按**完整台词**记录；逐字动画的中间状态不会重复算作新内容。
+- 默认累计：**8 条台词或 400 字，先到为准**；到选项、结局时不等门槛。门槛可在电脑窗设置里改。
+- 手动点 **叫搭档来看** 会发 `（游戏中叫你）`；不会把编号、后台字段或操作说明发进聊天。
+- 在电脑窗打的字会原样发出，只在前面加一个可改的 `（在游戏聊天窗和你说话）：` 情境头，搭档才知道要把回复带回来。
+- 被叫来的搭档先调用 `game_read` 看新增原文；想说话就在 Aru 正常回复，并把同一段文字交给 `game_reply`；看过不想插话就调用 `game_quiet`。
+- `game_screenshot` 只截当前游戏窗口。优先尝试 Windows Graphics Capture 按窗口直接抓（需要可选的 `windows-capture` 组件）；装不了或抓不到时，回退到“游戏窗口需在前台”的抓法，被聊天窗挡住会明确拒绝，不会把别的窗口当成游戏图片发出去。
+- 一轮没结束时新出现的文字不会漏：叫醒不等于已读，只有实际交给搭档的文字才推进已读位置；失败或重启也仍留在未读里。
+- 同一时间只让一轮说话。如果发消息时正好撞上搭档还在回上一轮：**你的话仍先发出**；上一轮迟到的回执只归旧的剧情轮，等它收尾后搭档先回你；你这边聊完了，攒着的游戏内容才接着送。避免迟到的回信串到你新发的话上。
+- 电脑窗里的聊天文字和本地展示用记录默认留 3 天，可在设置里改并清空；Aru 自己的聊天记录不归这里管。
+
+## 数据、隐私和边界
+
+- `local/state/config.local.json` 含 MCP 口令和 Aru 发送凭据；`local/state/` 含进度、聊天缓存。它们都在 `.gitignore` 中，**不要上传、截图或发给别人**。
+- 游戏原文和截图会通过本机 MCP 交给已连接的 Aru 搭档——也就是会经 Aru 现有的模型链路，这一点和发消息、发图给 Aru 一样。
+- 本工具不调用 RenpyThief 或其它汉化工具，不包含它们的 DLL 或翻译文件。开着它只是为了玩家自己看懂译文；两边能否共存要实测。
+- 不提供 OCR 回退；读不到的游戏会明说未支持，不偷偷截图识字。
+- 在 Windows 10 19045 测试机上实测，Windows Graphics Capture 的窗口抓取返回 `GraphicsCaptureItem` 转换失败，所以该环境目前仍回退到前台抓屏。代码路径留着，供支持该接口的系统/游戏使用；独占全屏不保证能抓，抓不到时只返回提示，不会发错图或强退。
+
+## 开发与测试
+
+```powershell
+npm run test:local
+```
+
+也可以直接跑每个 `node local/test/*.test.mjs` 文件。测试不启动真实游戏、不调用真实 Aru。
+
+目录：
+
+- `local/core/`：事件去重、累计触发、已读/叫醒游标、世界书、设置
+- `local/aru/`：Aru Host 发送凭据的加密提交
+- `local/mcp/`：MCP 工具定义与 Streamable HTTP 服务
+- `local/adapters/renpy.mjs`：Ren'Py 桥
+- `local/adapters/unity-month/`：月华的 BepInEx 只读观察插件
+- `local/adapters/rpg-maker-mv.mjs` + `rpg-maker-mv-bridge.js`：第二部的 RPG Maker MV 只读桥
+- `local/adapters/event-tailer.mjs`：读取桥写出的本地 JSONL
+- `local/eyes/`：按需窗口截图
+- `local/eyes/wgc_capture.py`：可选的 Windows Graphics Capture 窗口抓取；依赖见 `local/eyes/requirements-capture.txt`，Python 路径可用 `COPLAY_PYTHON` 指定
+- `local/public/`：电脑聊天窗界面
+- `local/tools/install-renpy.mjs`：Ren'Py 桥的安装和卸载
+- `docs/adding-games.md`：以后给新游戏加兼容的判断顺序
+- 原有的 `door/`、`eyes/`、`solo/`、`lab/` 是 Coplay 上游的网页版代码，保留作来源对照，不是本地方案依赖。
+
+## 许可
+
+本项目沿用 Coplay 的 MIT 许可，原项目版权与致谢见 [CREDITS.md](CREDITS.md)。依赖的 BepInEx 5 为 MIT；各游戏本身及其商标、素材、存档归各自权利人，游戏内文本只在本机读取，不改写、不再分发。

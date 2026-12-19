@@ -1,0 +1,21 @@
+# 小门存东西的地方：钥匙、账本、浏览器的存档，都只属于这台机器
+door/state/
+node_modules/
+package-lock.json
+.env
+.DS_Store
+# 自家做试验用的脚本，不随工具发出去（lab/fixtures 是验收要用的假页面，留着）
+lab/*.mjs
+
+# 本地陪玩版的私密配置、MCP 口令、Aru 发送凭据、聊天与进度
+local/state/
+local/config.local.json
+
+# 本机构建缓存、临时构建配置和下载的第三方二进制（不入库）
+local/.dotnet-home/
+local/.nuget-packages/
+local/NuGet.offline.config
+local/adapters/unity-month/bin/
+local/adapters/unity-month/obj/
+local/third_party/
+local/worldbook/

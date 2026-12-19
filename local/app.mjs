@@ -1,0 +1,162 @@
+import { randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { submitWakeMessage } from './aru/wake-client.mjs';
+import { CompanionEngine } from './core/companion.mjs';
+import { captureGameWindow } from './eyes/capture.mjs';
+import { createCompanionMcpServer } from './mcp/server.mjs';
+import { createToolCaller } from './mcp/tools.mjs';
+import { JsonlTailer } from './adapters/event-tailer.mjs';
+import { loadOrCreateConfig, saveConfig } from './runtime/config-store.mjs';
+import { StateStore, ChatStore } from './runtime/state-store.mjs';
+import { createUiServer } from './runtime/ui-server.mjs';
+
+const LOCAL_DIR = dirname(fileURLToPath(import.meta.url));
+const STATE_DIR = process.env.COPLAY_LOCAL_STATE || join(LOCAL_DIR, 'state');
+const PUBLIC_DIR = join(LOCAL_DIR, 'public');
+const EVENT_FILE = process.env.COPLAY_GAME_EVENTS || join(STATE_DIR, 'game-events.jsonl');
+
+function stamp() {
+  return new Date().toLocaleTimeString('zh-CN', { hour12: false });
+}
+
+function log(text) {
+  process.stdout.write(`[${stamp()}] ${text}\n`);
+}
+
+const config = await loadOrCreateConfig(STATE_DIR);
+const configStore = {
+  save: next => saveConfig(STATE_DIR, next),
+};
+const stateStore = new StateStore(STATE_DIR);
+const savedState = await stateStore.load();
+const chatStore = new ChatStore(STATE_DIR, { retentionDays: config.chatRetentionDays });
+await chatStore.load(Date.now());
+
+let engine;
+async function sendWake(content) {
+  if (!config.aruSenderBundle) {
+    throw new Error('Aru Host 触发器还没设置：请在电脑窗的“连接”里粘贴发送凭据。');
+  }
+  return submitWakeMessage(config.aruSenderBundle, content);
+}
+
+engine = new CompanionEngine({
+  sendWake,
+  settings: config,
+  state: savedState,
+  log,
+  onReply: async reply => {
+    await chatStore.add({
+      id: randomUUID(),
+      role: 'companion',
+      text: reply.text,
+      at: new Date(reply.at).toISOString(),
+    }, Date.now());
+    await stateStore.save(engine.snapshot());
+  },
+});
+
+const rawCallTool = createToolCaller({
+  engine,
+  captureScreenshot: () => {
+    if (!config.capture.windowTitle) {
+      throw new Error('还没指定游戏窗口。请在电脑窗的“连接”里填一小段游戏窗口标题，或先接上游戏适配器。');
+    }
+    return captureGameWindow({ pattern: config.capture.windowTitle });
+  },
+});
+
+async function callTool(name, args) {
+  const result = await rawCallTool(name, args);
+  if (name === 'game_read' || name === 'game_reply' || name === 'game_quiet') {
+    await stateStore.save(engine.snapshot());
+  }
+  return result;
+}
+
+const mcp = createCompanionMcpServer({
+  engine,
+  callTool,
+  token: config.mcp.token,
+  host: config.mcp.host,
+  port: config.mcp.port,
+  log,
+});
+const ui = createUiServer({
+  engine,
+  chatStore,
+  config,
+  stateStore,
+  configStore,
+  publicDir: PUBLIC_DIR,
+  log,
+});
+
+const tailer = new JsonlTailer({
+  file: EVENT_FILE,
+  log,
+  onEvents: async events => {
+    await engine.ingest(events);
+    await stateStore.save(engine.snapshot());
+  },
+});
+
+try {
+  const mcpAddress = await mcp.listen();
+  log(`MCP 入口已开：${mcpAddress.host}:${mcpAddress.port}（地址和口令在电脑窗里复制）`);
+  const uiAddress = await ui.listen();
+  log(`电脑聊天窗：http://${uiAddress.host}:${uiAddress.port}/`);
+  if (process.argv.includes('--open') && process.platform === 'win32') {
+    try {
+      const opener = spawn('cmd.exe', ['/c', 'start', '', `http://${uiAddress.host}:${uiAddress.port}/`], {
+        windowsHide: true, stdio: 'ignore', detached: true,
+      });
+      opener.unref();
+    } catch { /* opening the browser is optional */ }
+  }
+  await tailer.start();
+  log('正在听游戏适配器写出的原文');
+  if (config.aruSenderBundle) {
+    // Resume any still-unseen story from the last run. Waking never advances
+    // the read cursor, so nothing is consumed by this retry.
+    await engine.evaluate();
+    await stateStore.save(engine.snapshot());
+  }
+  if (!config.aruSenderBundle) log('还差一步：在电脑窗的“连接”里粘贴 Aru Host 触发器发送凭据。');
+} catch (error) {
+  log('启动失败：' + (error?.code === 'EADDRINUSE'
+    ? '端口被占用了。先关掉旧的陪玩程序或旧的 StackChan 测试桥。'
+    : String(error?.message || error)));
+  process.exit(1);
+}
+
+let ticking = false;
+const timer = setInterval(async () => {
+  if (ticking) return;
+  ticking = true;
+  try {
+    const expired = await engine.expireIfNeeded();
+    if (expired) await stateStore.save(engine.snapshot());
+    chatStore.prune(Date.now());
+  } catch (error) {
+    log('定时检查出错：' + String(error?.message || error));
+  } finally {
+    ticking = false;
+  }
+}, 1000);
+timer.unref?.();
+
+let closing = false;
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  clearInterval(timer);
+  await tailer.stop().catch(() => {});
+  await stateStore.save(engine.snapshot()).catch(() => {});
+  await Promise.all([ui.close().catch(() => {}), mcp.close().catch(() => {})]);
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

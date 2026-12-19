@@ -1,0 +1,22 @@
+{
+  "name": "coplay-local",
+  "version": "0.4.0-beta.1",
+  "description": "在电脑上连接 Aru 的本地文字游戏陪玩：读游戏原文、按累计剧情主动叫醒搭档、按需截图",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "door": "node door/server.mjs",
+    "local": "node local/app.mjs",
+    "test": "node door/test.mjs",
+    "test:core": "node local/test/core.test.mjs",
+    "test:aru": "node local/test/aru-wake.test.mjs",
+    "test:mcp": "node local/test/mcp.test.mjs",
+    "test:local": "node local/test/core.test.mjs && node local/test/aru-wake.test.mjs && node local/test/mcp.test.mjs && node local/test/runtime.test.mjs && node local/test/adapters.test.mjs"
+  },
+  "optionalDependencies": {
+    "playwright": "^1.57.0"
+  }
+}
