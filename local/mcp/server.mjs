@@ -44,7 +44,7 @@ export function createCompanionMcpServer({ engine, callTool, token, host = '0.0.
 
       const bearer = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ''))?.[1];
       if (!sameSecret(bearer || url.searchParams.get('token'), token)) {
-        res.setHeader('WWW-Authenticate', 'Bearer realm="coplay-local"');
+        res.setHeader('WWW-Authenticate', 'Bearer realm="coplay-aru-fork"');
         return json(res, 401, { error: 'unauthorized' });
       }
       if (req.method === 'GET') return json(res, 405, { error: 'method_not_allowed' });

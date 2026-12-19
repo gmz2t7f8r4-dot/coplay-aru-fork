@@ -1,5 +1,7 @@
 # 致谢与第三方来源
 
+本仓库名为 **Coplay Aru Fork**，是 [CabowithKai/coplay](https://github.com/CabowithKai/coplay) 的二次修改版。下面先列原项目；二次修改新增的 Aru 本地陪玩部分见仓库 README 开头的说明。
+
 ## Coplay
 
 本项目从 [CabowithKai/coplay](https://github.com/CabowithKai/coplay) 的 MIT 许可代码继续改造。

@@ -1,8 +1,8 @@
-# Coplay Local · 给 Aru 用的本地文字游戏陪玩版
+# Coplay Aru Fork · 给 Aru 用的本地文字游戏陪玩（二改版）
 
-> **代码作者**：本项目的代码由 DeepSeek Harness 中的 DeepSeek 模型（deepseek-flash）编写。
-> 需求提出、验收和部署由项目所有者完成。
-> 本项目基于开源项目 [CabowithKai/coplay](https://github.com/CabowithKai/coplay) 的 MIT 代码继续改造；原项目部分及其许可见 [CREDITS.md](CREDITS.md) 与 [LICENSE](LICENSE)。
+> **原项目**：[CabowithKai/coplay](https://github.com/CabowithKai/coplay)，MIT 许可。原项目及其上游代码的版权归原作者所有；来源和许可见 [CREDITS.md](CREDITS.md) 与 [LICENSE](LICENSE)。
+>
+> **二改说明**：本仓库是 **Coplay 的二次修改版**，项目名 `Coplay Aru Fork`，不是原作者官方版本。在原项目基础上新增和修改的 Aru 本地陪玩部分（本地 MCP、Aru Host 唤醒、电脑窗、游戏读取桥与截图）由 DeepSeek Harness 中的 DeepSeek 模型（deepseek-flash）编写；需求提出、验收和部署由项目所有者完成。原项目已有的代码不是本次修改者原创。
 
 它让 **Aru 里原本的 AI 搭档**陪玩家玩电脑上的文字游戏。
 

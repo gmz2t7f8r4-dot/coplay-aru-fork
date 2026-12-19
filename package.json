@@ -1,5 +1,5 @@
 {
-  "name": "coplay-local",
+  "name": "coplay-aru-fork",
   "version": "0.4.0-beta.1",
   "description": "在电脑上连接 Aru 的本地文字游戏陪玩：读游戏原文、按累计剧情主动叫醒搭档、按需截图",
   "private": true,

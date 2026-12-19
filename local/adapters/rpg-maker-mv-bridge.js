@@ -1,4 +1,4 @@
-// Coplay Local · read-only RPG Maker MV observer.
+// Coplay Aru Fork · read-only RPG Maker MV observer.
 // Generated/installed by the project; safe to remove together with the
 // matching <script> tag in www/index.html.
 (function () {

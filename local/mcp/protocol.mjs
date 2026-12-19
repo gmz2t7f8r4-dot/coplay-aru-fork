@@ -26,7 +26,7 @@ export function createMcpHandler({ engine, callTool, instructions }) {
       return result(id, {
         protocolVersion: SUPPORTED_PROTOCOLS.has(requested) ? requested : DEFAULT_PROTOCOL,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'Coplay Local Companion', version: '0.1.0' },
+        serverInfo: { name: 'Coplay Aru Fork Companion', version: '0.1.0' },
         instructions,
       });
     }

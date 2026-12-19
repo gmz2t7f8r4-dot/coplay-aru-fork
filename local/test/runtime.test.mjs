@@ -13,7 +13,7 @@ import { createUiServer } from '../runtime/ui-server.mjs';
 const PUBLIC_DIR = fileURLToPath(new URL('../public', import.meta.url));
 
 async function tempDir() {
-  return mkdtemp(join(tmpdir(), 'coplay-local-test-'));
+  return mkdtemp(join(tmpdir(), 'coplay-aru-fork-test-'));
 }
 
 test('第一次启动生成配置和本机 MCP 口令，第二次不会换口令', async () => {
