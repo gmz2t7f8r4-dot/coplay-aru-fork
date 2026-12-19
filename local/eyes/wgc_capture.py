@@ -37,7 +37,6 @@ def main():
     try:
         capture = WindowsCapture(
             cursor_capture=False,
-            draw_border=False,
             window_name=pattern,
         )
     except Exception as error:
