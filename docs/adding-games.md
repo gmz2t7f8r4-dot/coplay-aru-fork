@@ -77,7 +77,7 @@
 
 - 用 `config.all_character_callbacks` 的 `begin` 事件取完整文本；用 `renpy.exports.last_say().who.name` 取说话人，旁白没有说话人。
 - 临时替换 `renpy.exports.display_menu`，同时把 `renpy.store.menu` 指到同一个包装，才能截到选项和选择结果。
-- 桥是一个独立的 `.rpy` 文件，输出本地 JSONL；旁边的小文本文件说明输出位置。删掉 `.rpy` 和同名 `.rpyc` 即撤掉。
+- 桥是一个独立的 `.rpy` 文件，输出本地 JSONL；事件文件的绝对路径直接写在生成的 `.rpy` 里的 `_coplay_event_file` 中，由安装命令写入。移动项目或游戏目录后要重新运行安装命令。删掉 `.rpy` 和同名 `.rpyc` 即撤掉。
 - 同一个 Ren'Py 8.x 桥通常可直接用于别的 Ren'Py 游戏；仍需对每个版本实机确认一次。
 - 翻译工具可能把屏幕上的显示换成译文；角色回调拿到的仍是游戏原文。这一点已实机验证过。
 
