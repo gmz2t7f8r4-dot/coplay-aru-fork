@@ -93,6 +93,9 @@ body[data-active="true"] .state-dot { background: var(--accent); }
 }
 .settings-trigger:hover { border-color: #aeb7c4; color: var(--ink); background: var(--surface); }
 .settings-trigger svg { width: 14px; height: 14px; }
+.masthead-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.clear-chat-trigger { color: var(--danger); border-color: #e5cfd4; }
+.clear-chat-trigger:hover { color: var(--danger); border-color: #c796a0; background: var(--surface); }
 
 .notice {
   display: flex;

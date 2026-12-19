@@ -23,12 +23,15 @@
             <span id="presenceText">正在看看你</span>
           </div>
         </div>
-        <button class="settings-trigger" id="openSettings" type="button" aria-label="打开陪玩设置">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
-            <path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>
-          </svg>
-          <span>设置</span>
-        </button>
+        <div class="masthead-actions">
+          <button class="settings-trigger clear-chat-trigger" id="clearChatTopButton" type="button" aria-label="清空聊天记录" title="只清空这个电脑窗；Aru 里的对话不受影响">清空聊天记录</button>
+          <button class="settings-trigger" id="openSettings" type="button" aria-label="打开陪玩设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>
+            </svg>
+            <span>设置</span>
+          </button>
+        </div>
       </header>
 
       <div class="notice" id="connectionNotice" hidden>
@@ -509,7 +512,9 @@
       els.resetPromptsButton.addEventListener('click', resetPrompts);
       els.saveBundleButton.addEventListener('click', saveBundle);
       els.clearBundleButton.addEventListener('click', clearBundle);
-      els.clearChatButton.addEventListener('click', clearChat);
+els.clearChatButton.addEventListener('click', clearChat);
+els.clearChatTopButton = $('clearChatTopButton');
+els.clearChatTopButton.addEventListener('click', clearChat);
       els.copyWorldbook.addEventListener('click', () => copyText(state?.worldBook || '', '世界书复制好了。贴到 Aru 的世界书里，陪玩时打开。'));
 
       refresh();
