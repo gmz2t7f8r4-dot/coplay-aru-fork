@@ -83,6 +83,28 @@ node local/app.mjs
 
 默认文案使用通用称呼，可在设置里改成你和搭档惯用的叫法。
 
+## 让 agent 帮忙安装：先把这两条本机路径和游戏名告诉它
+
+**不是下载下来就自动知道装在哪。** Agent 不会猜到你的项目放在哪、游戏装在哪、该用哪个桥；这些必须先由使用者告诉它：
+
+1. **项目根目录**：里面有 `local/app.mjs` 的那个文件夹（不是 `local/state`）。
+2. **游戏根目录**：Ren'Py 应能看到 `game/script.rpy`；RPG Maker 应能看到 `www/js/rpg_core.js`；月华应能看到 `BepInEx/` 或 `UnityPlayer.dll` 等游戏文件。
+3. 要陪玩的游戏名和引擎（例如“Ren'Py 的 WelcomeHome 本篇”），以及游戏当前是否开着。
+
+然后按桥把路径写对（以下路径都从**这台运行陪玩的电脑**看，用绝对路径，不能用相对路径）：
+
+- **Ren'Py**：在项目根目录运行 `node local/tools/install-renpy.mjs install "<游戏根目录>"`。installer 自动把 `<项目根目录>\local\state\game-events.jsonl` 写进游戏新增的 `.rpy`；不用手改路径。重启游戏后生效。
+- **RPG Maker MV**：运行 `node local/tools/install-rpg-maker.mjs install "<游戏根目录>"`；同样由 installer 自动写 `<项目根目录>\local\state\game-events.jsonl` 到游戏新增的 JS 里。
+- **月华（Unity）**：没有自动 installer。把这一行**绝对路径**写进 `<游戏根目录>\BepInEx\plugins\CoplayMonthBridge\coplay-event-path.txt`（纯文本，不是 JSON）：
+  `<项目根目录>\local\state\game-events.jsonl`
+- **逆裁456（RE Engine，未完成）**：没有自动 installer。需要 REFramework，并把它写到 `<游戏根目录>\reframework\data\coplay_aa456_events.jsonl`。在 `<项目根目录>\local\state\extra-event-files.json` 写入一个 JSON 数组，例如：
+  ```json
+  ["<游戏根目录>/reframework/data/coplay_aa456_events.jsonl"]
+  ```
+  Windows 路径用正斜杠最省事；反斜杠要在 JSON 里写成 `\\`。当前只支持逆裁4的对白/名字，详见 [RE Engine 逆裁456 状态说明](docs/re-engine-aa456.md)。
+
+不要把 `local/state/`、口令、`config.local.json` 或带本机绝对路径的文件提交到 GitHub。改完路径后要重启陪玩服务；游戏桥需要重启对应游戏才生效。
+
 ## 游戏读取桥
 
 ### Ren'Py（较通用）
