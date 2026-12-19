@@ -15,6 +15,8 @@
 
 当前实际验证过：**Ren'Py 8.5.3 的《WelcomeHome》本篇**（开着实时翻译器也能读到原文）、**Unity 2021.3 的《月华辉映之刻》**（读原文、自动叫醒、搭档回信、MCP 截图），以及 **RPG Maker MV 的《WelcomeHome: Once Upon a Time》第二部**（翻译器开着时读原文，名字、选项、选择结果都能取到）。
 
+> **未完成提醒**：《逆转裁判456 王泥喜精选集》的兼容**只做通了逆裁4的对白和日文说话人读取**，并在实机上验证过一次自动叫醒/回信；逆裁5、逆裁6、证据栏/法庭记录和普通文字选项阅读都还没做，安装脚本也还没写。详见 [RE Engine 逆裁456 状态说明](docs/re-engine-aa456.md)。
+
 ---
 
 ## 它需要什么
@@ -122,6 +124,10 @@ node local/tools/install-rpg-maker.mjs install "<游戏根目录>"
 
 它只在 `www/index.html` 里加一行脚本引用，并新增 `www/js/zz_coplay_bridge.js`；不改存档或译文。桥在消息开始时读 `$gameMessage` 的**原文来源**（`ssSourceText()`/`_ssChoicesRaw`），不是屏幕上已翻译的字符串；并记录选项列表和玩家实际选择。测试时同样要让 RenpyThief 正常开着并启动游戏。卸载用同一条命令把 `install` 换成 `remove`。
 
+### RE Engine：《逆转裁判456 王泥喜精选集》——未完成，只做了逆裁4的读取
+
+使用 REFramework 的 DD2 版本读取逆裁4（`app.gs4`）显示中的正文和说话人。已实机验证逆裁4的原文、日文说话人、自动叫醒和回信；**逆裁5/6、证据栏、选项尚未完成，也没有安装器**。当前状态、已验证字段和手动安装步骤见 [RE Engine 逆裁456 状态说明](docs/re-engine-aa456.md)。
+
 ### 其它引擎
 
 其它 RPG Maker MZ/MV 游戏、Godot 和其它 Unity 游戏还没做读取桥。不要按引擎名猜兼容，判断顺序和已有经验写在 [docs/adding-games.md](docs/adding-games.md)。添加新游戏时先看那份文档。
@@ -193,6 +199,7 @@ npm run test:local
 - `local/adapters/renpy.mjs`：Ren'Py 桥
 - `local/adapters/unity-month/`：月华的 BepInEx 只读观察插件
 - `local/adapters/rpg-maker-mv.mjs` + `rpg-maker-mv-bridge.js`：第二部的 RPG Maker MV 只读桥
+- `local/adapters/re-engine-aa456/`：未完成；目前只有逆裁4的只读 Lua 桥
 - `local/adapters/event-tailer.mjs`：读取桥写出的本地 JSONL
 - `local/eyes/`：按需窗口截图
 - `local/eyes/wgc_capture.py`：可选的 Windows Graphics Capture 窗口抓取；依赖见 `local/eyes/requirements-capture.txt`，Python 路径可用 `COPLAY_PYTHON` 指定
@@ -200,6 +207,7 @@ npm run test:local
 - `local/tools/install-renpy.mjs`：Ren'Py 桥的安装和卸载
 - `docs/adding-games.md`：以后给新游戏加兼容的判断顺序
 - `docs/screenshot-compatibility.md`：截图兼容现状、窗口模式取舍、游戏内截图的后续思路
+- `docs/re-engine-aa456.md`：逆裁456目前做到哪、哪些还没做和手动安装步骤
 - 原有的 `door/`、`eyes/`、`solo/`、`lab/` 是 Coplay 上游的网页版代码，保留作来源对照，不是本地方案依赖。
 
 ## 许可

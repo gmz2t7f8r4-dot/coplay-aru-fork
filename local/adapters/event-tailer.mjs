@@ -52,7 +52,7 @@ export class JsonlTailer {
         if (!line.trim()) continue;
         let record;
         try { record = JSON.parse(line); } catch { this.log('跳过一行读不出来的游戏事件'); continue; }
-        if (record?.v !== 1 || !['renpy', 'unity', 'rpgmaker'].includes(record?.source) || !Array.isArray(record?.events)) continue;
+        if (record?.v !== 1 || !['renpy', 'unity', 'rpgmaker', 'reengine'].includes(record?.source) || !Array.isArray(record?.events)) continue;
         await this.onEvents(record.events);
         count += record.events.length;
       }

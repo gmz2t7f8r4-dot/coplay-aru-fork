@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { submitWakeMessage } from './aru/wake-client.mjs';
@@ -16,6 +17,13 @@ const LOCAL_DIR = dirname(fileURLToPath(import.meta.url));
 const STATE_DIR = process.env.COPLAY_LOCAL_STATE || join(LOCAL_DIR, 'state');
 const PUBLIC_DIR = join(LOCAL_DIR, 'public');
 const EVENT_FILE = process.env.COPLAY_GAME_EVENTS || join(STATE_DIR, 'game-events.jsonl');
+const EXTRA_EVENT_FILES = join(STATE_DIR, 'extra-event-files.json');
+
+let extraEventFiles = [];
+try {
+  const parsed = JSON.parse(await readFile(EXTRA_EVENT_FILES, 'utf8'));
+  if (Array.isArray(parsed)) extraEventFiles = parsed.filter(file => typeof file === 'string' && file.length > 0);
+} catch { /* this optional file only exists after a secondary adapter is installed */ }
 
 function stamp() {
   return new Date().toLocaleTimeString('zh-CN', { hour12: false });
@@ -50,7 +58,7 @@ engine = new CompanionEngine({
   onReply: async reply => {
     await chatStore.add({
       id: randomUUID(),
-      role: 'companion',
+    role: 'companion',
       text: reply.text,
       at: new Date(reply.at).toISOString(),
     }, Date.now());
@@ -94,14 +102,20 @@ const ui = createUiServer({
   log,
 });
 
-const tailer = new JsonlTailer({
-  file: EVENT_FILE,
-  log,
-  onEvents: async events => {
+let eventQueue = Promise.resolve();
+function queueEvents(events) {
+  const work = eventQueue.then(async () => {
     await engine.ingest(events);
     await stateStore.save(engine.snapshot());
-  },
-});
+  });
+  eventQueue = work.catch(() => {});
+  return work;
+}
+const tailers = [EVENT_FILE, ...extraEventFiles].map(file => new JsonlTailer({
+  file,
+  log,
+  onEvents: queueEvents,
+}));
 
 try {
   const mcpAddress = await mcp.listen();
@@ -116,7 +130,7 @@ try {
       opener.unref();
     } catch { /* opening the browser is optional */ }
   }
-  await tailer.start();
+  await Promise.all(tailers.map(item => item.start()));
   log('正在听游戏适配器写出的原文');
   if (config.aruSenderBundle) {
     // Resume any still-unseen story from the last run. Waking never advances
@@ -153,7 +167,7 @@ async function shutdown() {
   if (closing) return;
   closing = true;
   clearInterval(timer);
-  await tailer.stop().catch(() => {});
+  await Promise.all(tailers.map(item => item.stop().catch(() => {})));
   await stateStore.save(engine.snapshot()).catch(() => {});
   await Promise.all([ui.close().catch(() => {}), mcp.close().catch(() => {})]);
   process.exit(0);

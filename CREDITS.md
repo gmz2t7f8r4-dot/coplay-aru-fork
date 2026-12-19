@@ -21,6 +21,10 @@
 
 Ren'Py 读取桥只使用游戏自带 Ren'Py 的公开回调与正常脚本加载机制，不包含 Ren'Py 引擎源码。
 
+## REFramework
+
+《逆转裁判456 王泥喜精选集》的逆裁4读取桥使用 [praydog/REFramework](https://github.com/praydog/REFramework)（MIT 许可）的 DD2 build 作为脚本加载器；本次实测版本为 v1.5.9.1。仓库只包含我们写的 Lua 读取脚本，不转载 REFramework 的二进制程序。
+
 ## 没有收录的东西
 
 - 没有收录或调用 RenpyThief 的代码、DLL、注入器或翻译文件。它只是玩家可自行运行的翻译工具，本项目不依赖它。
