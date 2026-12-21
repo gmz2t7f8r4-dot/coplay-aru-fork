@@ -100,6 +100,8 @@
 - 不修改游戏数据、不调用按钮、不改存档。
 - 选项文本可能是私有字段，只读反射即可，不需要改游戏程序集。
 - 注意：`Text` 字段里可能有富文本标签，发送前清掉；名字背景没激活时不要把残留昵称当说话人。
+- **本轮新增（月华，尚未实机验证）——可见文字**：除了对白字段，约每 0.3 秒遍历 `UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Text>()` 和 `FindObjectsOfType<TMPro.TMP_Text>()`，只取启用、激活、`color.a`/父级 `CanvasGroup.alpha` 大于 0 且 `canvasRenderer.cull` 不为真的文字。文本按窗口和上一份快照增量比较，新出现的才发 `visible_text`；比对已发的对话/选项文字去重（记录时用去空白后的文字键）。只取当前加载场景中当前显示的控件，不遍历数据表、隐藏对象或未解锁内容；TMP 与普通 Text 都可能承载正文，不能只搜其中一种。这个做法依赖目标是 UGUI/TMP；UGUI 之外的 IMGUI/自绘文字不会自动覆盖。
+- **本轮新增（月华，尚未实机验证）——Steam 成就**：只用游戏已经加载的 `Steamworks.SteamUserStats` 读取。先看 `SteamManager.Initialized`；再枚举 `GetNumAchievements()` / `GetAchievementName(i)`，用 `GetAchievement(id, out achieved)` 判断已解锁，用 `GetAchievementDisplayAttribute(id, "name"/"desc")` 取名称与说明。只读，不调用 `SetAchievement`、`StoreStats` 或任何写成就的接口。每约 5 秒发 `state` 心跳，包含 `game`、唯一的 `game_id` 和 `achievements={unlocked_count,total_count,unlocked:[{name,description}]}`；第一次成功查询只建立基线，不把历史成就当“新解锁”，之后新增的 ID 才发 `achievement_unlocked` 普通事件。未初始化/查询失败时不要发空列表冒充“已解锁 0 个”，只发不带 `achievements` 的心跳。
 - Unity 的其它游戏可能用 Naninovel、Yarn Spinner、Fungus 或完全自写；先认框架，不要按引擎名硬套月华的插件。
 
 ### RPG Maker MV／MZ
@@ -112,6 +114,8 @@
 - 原文来自 `$gameMessage.ssSourceText()`（SS_Language 保存的未翻译源文本）和 `_ssChoicesRaw`；**不要直接把 `allText()` 或 `choices()` 当原文**，开着翻译时它们已经被换成译文。说话人从原文的 `\nc<Name>` 等名字代码取；清理控制码可以复用该游戏自己的 `VN_MessageUI.convertPlain` / `cleanText`。
 - 第二部已经实机看到：旁白、带名字对白（Haki）、选项、已选择，以及开着 RenpyThief 时的原文读取。
 - 不要直接按地图 JSON 猜台词：实际对话经常来自公共事件、脚本命令或自定义插件数据。
+- **本轮新增（第二部，尚未实机验证）——可见窗口文字**：只读捕获引擎实际画字的方法 `Window_Base.prototype.drawText`、`drawTextEx`，以及直接被调用的 `Bitmap.prototype.drawText`。后者要防止 `drawTextEx` 内部逐字调用被拆成一字一条事件：用一个调用深度标记包住 `drawTextEx`，内部调用只让原方法执行、不记录，返回后记录完整文本。每条文字暂存在其 `contents` bitmap 上（带 x/y），`Bitmap.clearRect` 清屏/翻页时去掉相应旧记录；约每 0.3 秒扫描当前 `SceneManager._scene._windowLayer.children`，只收集窗口自身及父级可见、非透明、打开程度 >0、内容层不透明、且在屏幕范围内的文字。已有 `Window_Message` 和 `Window_ChoiceList` 仍走旧桥，在屏幕文字扫描中跳过，避免同一句台词/选项重复；已发送的对话、选项、选择也按文字键阻止屏幕扫描重复送。这个办法只覆盖画到这些窗口/contents 上的文字；自定义 Sprite/自绘位图不在 WindowLayer 中时不会自动被扫到。
+- **路线限制**：以上验证的是第二部这套 MV 插件，不是通用 MV／MZ。MZ 的窗口类、渲染和插件结构不同，要先另认版本和实际绘制入口，不能照抄第二部的类名。
 
 ### Godot
 
@@ -148,3 +152,9 @@
 - [ ] `game_screenshot` 截到的是游戏窗口而不是聊天窗
 - [ ] 翻译工具开/不开各试一次；不需要它时也照常读原文
 - [ ] 卸载桥文件后游戏可正常启动
+- [ ] 地图上打开帮助/书页/书籍/吃东西描写等实际显示的文字会作为普通事件进入 `game_read`，计入 8 条/400 字门槛
+- [ ] 隐藏页面、未打开菜单、透明或屏幕外文字没有被送进事件；同屏文字不重复，对话窗不重复成 `visible_text`
+- [ ] 翻页/清屏后旧页文字不再出现，新页文字能继续进入未读
+- [ ] `game_achievements` 只报当前运行且有新鲜心跳的游戏；关闭游戏约 20 秒后明确说识别不到，切游戏不串旧成就
+- [ ] 新成就发普通事件 `成就解锁：名称——说明`，不单独叫醒；没成就或 Steam 未就绪时不编造
+- [ ] 读档后点“读档了”，即使旧轮次没回执也能清旧日志并立刻发校准提醒；当前状态不丢
