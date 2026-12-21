@@ -5,15 +5,22 @@ using System.Reflection;
 using System.Text;
 using BepInEx;
 using Newtonsoft.Json;
+using Steamworks;
 using UnityEngine;
 
 namespace CoplayMonthBridge
 {
     // A read-only observer. It never changes game state, text, save data, or input.
-    // It polls the same UnityEngine.UI.Text objects that the game draws on screen.
+    // It polls the same displayed text objects that the game draws on screen.
     [BepInPlugin("local.coplay.monthbridge", "Coplay Month Bridge", "0.1.0")]
     public class Plugin : BaseUnityPlugin
     {
+        private const string GameName = "月华辉映之刻";
+        private const string GameId = "unity-month";
+        private const float VisibleScanInterval = 0.3f;
+        private const float AchievementPollInterval = 5f;
+        private const int MaxVisibleTexts = 180;
+
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
         private static string EventFile
         {
@@ -43,13 +50,25 @@ namespace CoplayMonthBridge
         private float _pendingChoiceSince;
         private string _lastChoiceKey = "";
 
+        // Only text that is actually being displayed right now may enter this
+        // snapshot. Hidden pages, closed books, inactive menus and full data
+        // tables stay out.
+        private readonly HashSet<string> _lastVisibleKeys = new HashSet<string>();
+        // Exact text already delivered as a dialogue, choice or earlier visible
+        // text event. Used only to stop the screen scanner duplicating it.
+        private readonly HashSet<string> _emittedTextKeys = new HashSet<string>();
+        private float _nextVisibleScanAt;
+        private float _nextAchievementPollAt;
+        private bool _achievementBaselineReady;
+        private readonly HashSet<string> _unlockedAchievementIds = new HashSet<string>();
+
         private bool _writeErrorLogged;
         private static readonly FieldInfo PopupTextsField = typeof(Popup).GetField(
             "Seltext", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
         private void Awake()
         {
-            Logger.LogInfo("Coplay Month Bridge loaded; watching dialogue and choices");
+            Logger.LogInfo("Coplay Month Bridge loaded; watching dialogue, visible text and achievements");
         }
 
         private void Update()
@@ -61,11 +80,14 @@ namespace CoplayMonthBridge
                 {
                     ResetDialogue();
                     ResetChoices();
-                    return;
                 }
-
-                WatchDialogue(dialog);
-                WatchChoices(dialog);
+                else
+                {
+                    WatchDialogue(dialog);
+                    WatchChoices(dialog);
+                }
+                WatchAchievements();
+                WatchVisibleText();
             }
             catch (Exception error)
             {
@@ -197,6 +219,15 @@ namespace CoplayMonthBridge
                 };
                 Directory.CreateDirectory(Path.GetDirectoryName(eventFile));
                 File.AppendAllText(eventFile, JsonConvert.SerializeObject(record) + "\n", Utf8NoBom);
+                for (int i = 0; i < events.Count; i++)
+                {
+                    object textValue;
+                    if (!events[i].TryGetValue("text", out textValue)) continue;
+                    string value = textValue as string;
+                    if (value == null) continue;
+                    string key = TextKey(value);
+                    if (key.Length > 0) _emittedTextKeys.Add(key);
+                }
             }
             catch (Exception error)
             {
@@ -230,5 +261,184 @@ namespace CoplayMonthBridge
             _pendingChoiceKey = "";
             _lastChoiceKey = "";
         }
+
+        private void WatchVisibleText()
+        {
+            if (Time.unscaledTime < _nextVisibleScanAt) return;
+            _nextVisibleScanAt = Time.unscaledTime + VisibleScanInterval;
+            // A new dialogue line or option set is already waiting to be sent
+            // with its proper kind/speaker. Let that happen first so the same
+            // text is not mislabelled as a plain visible-text event.
+            if (_pendingKey.Length != 0 || _pendingChoiceKey.Length != 0) return;
+
+            var values = new List<string>();
+            var currentKeys = new HashSet<string>();
+            UnityEngine.UI.Text[] uiTexts = UnityEngine.Object.FindObjectsOfType<UnityEngine.UI.Text>();
+            for (int i = 0; i < uiTexts.Length && values.Count < MaxVisibleTexts; i++)
+            {
+                UnityEngine.UI.Text label = uiTexts[i];
+                if (!IsTextShown(label)) continue;
+                AddVisibleValue(label.text, currentKeys, values);
+            }
+
+            TMPro.TMP_Text[] tmpTexts = UnityEngine.Object.FindObjectsOfType<TMPro.TMP_Text>();
+            for (int i = 0; i < tmpTexts.Length && values.Count < MaxVisibleTexts; i++)
+            {
+                TMPro.TMP_Text label = tmpTexts[i];
+                if (!IsTextShown(label)) continue;
+                AddVisibleValue(label.text, currentKeys, values);
+            }
+
+            List<string> newlyVisible = new List<string>();
+            for (int i = 0; i < values.Count; i++)
+            {
+                string key = TextKey(values[i]);
+                if (key.Length == 0) continue;
+                if (_lastVisibleKeys.Contains(key)) continue;
+                if (_emittedTextKeys.Contains(key)) continue;
+                newlyVisible.Add(values[i]);
+            }
+            _lastVisibleKeys.Clear();
+            foreach (string key in currentKeys) _lastVisibleKeys.Add(key);
+
+            if (newlyVisible.Count == 0) return;
+            var events = new List<Dictionary<string, object>>();
+            for (int i = 0; i < newlyVisible.Count; i++)
+            {
+                events.Add(new Dictionary<string, object>
+                {
+                    { "kind", "event" },
+                    { "tag", "visible_text" },
+                    { "priority", "normal" },
+                    { "text", newlyVisible[i] },
+                });
+            }
+            Write(events);
+        }
+
+        private static void AddVisibleValue(string raw, HashSet<string> currentKeys, List<string> values)
+        {
+            string value = Clean(raw);
+            if (value.Length == 0) return;
+            string key = TextKey(value);
+            if (key.Length == 0 || !currentKeys.Add(key)) return;
+            values.Add(value);
+        }
+
+        private static bool IsTextShown(UnityEngine.UI.Graphic graphic)
+        {
+            if (graphic == null) return false;
+            if (!graphic.enabled || !graphic.gameObject.activeInHierarchy) return false;
+            if (graphic.color.a <= 0.01f) return false;
+            if (graphic.canvasRenderer != null && graphic.canvasRenderer.cull) return false;
+            Transform node = graphic.transform;
+            while (node != null)
+            {
+                CanvasGroup group = node.GetComponent<CanvasGroup>();
+                if (group != null)
+                {
+                    if (group.alpha <= 0.01f) return false;
+                    if (group.ignoreParentGroups) break;
+                }
+                node = node.parent;
+            }
+            return true;
+        }
+
+        private static string TextKey(string value)
+        {
+            return System.Text.RegularExpressions.Regex.Replace(Clean(value), @"\s+", "");
+        }
+
+        private void WatchAchievements()
+        {
+            if (Time.unscaledTime < _nextAchievementPollAt) return;
+            _nextAchievementPollAt = Time.unscaledTime + AchievementPollInterval;
+
+            var state = new Dictionary<string, object>
+            {
+                { "game", GameName },
+                { "game_id", GameId },
+            };
+            var events = new List<Dictionary<string, object>>();
+            try
+            {
+                if (!SteamManager.Initialized)
+                {
+                    // No fake/empty achievement summary before Steam is ready.
+                    return;
+                }
+                uint total = SteamUserStats.GetNumAchievements();
+                if (total == 0)
+                {
+                    return;
+                }
+
+                var unlocked = new List<Dictionary<string, object>>();
+                var currentIds = new HashSet<string>();
+                var newUnlocks = new List<string>();
+                for (uint i = 0; i < total; i++)
+                {
+                    string id = SteamUserStats.GetAchievementName(i);
+                    if (string.IsNullOrEmpty(id)) continue;
+                    bool achieved;
+                    if (!SteamUserStats.GetAchievement(id, out achieved) || !achieved) continue;
+                    currentIds.Add(id);
+
+                    string name = SteamUserStats.GetAchievementDisplayAttribute(id, "name");
+                    string description = SteamUserStats.GetAchievementDisplayAttribute(id, "desc");
+                    name = Clean(name);
+                    description = Clean(description);
+                    if (name.Length == 0) name = id;
+                    var item = new Dictionary<string, object> { { "name", name } };
+                    if (description.Length > 0) item.Add("description", description);
+                    unlocked.Add(item);
+
+                    if (_achievementBaselineReady && !_unlockedAchievementIds.Contains(id))
+                    {
+                        newUnlocks.Add(description.Length > 0
+                            ? "成就解锁：" + name + "——" + description
+                            : "成就解锁：" + name);
+                    }
+                }
+
+                state.Add("achievements", new Dictionary<string, object>
+                {
+                    { "unlocked_count", unlocked.Count },
+                    { "total_count", unchecked((int)total) },
+                    { "unlocked", unlocked },
+                });
+
+                for (int i = 0; i < newUnlocks.Count; i++)
+                {
+                    events.Add(new Dictionary<string, object>
+                    {
+                        { "kind", "event" },
+                        { "tag", "achievement_unlocked" },
+                        { "priority", "normal" },
+                        { "text", newUnlocks[i] },
+                    });
+                }
+                _unlockedAchievementIds.Clear();
+                foreach (string id in currentIds) _unlockedAchievementIds.Add(id);
+                _achievementBaselineReady = true;
+            }
+            catch (Exception error)
+            {
+                if (!_writeErrorLogged)
+                {
+                    _writeErrorLogged = true;
+                    Logger.LogWarning("Coplay achievement observer error: " + error.Message);
+                }
+            }
+            finally
+            {
+                // The state heartbeat still lets the engine know the current
+                // game is live even if achievements are temporarily unready.
+                events.Add(new Dictionary<string, object> { { "kind", "state" }, { "state", state } });
+                Write(events);
+            }
+        }
+
     }
 }
