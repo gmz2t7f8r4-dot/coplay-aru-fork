@@ -186,7 +186,7 @@ test('手动叫他看画面无需累计；你打的原文按你定的情境开�
   assert.equal(replies[1].text, '像，但先别急着下结论。');
 });
 
-test('撞上他在回上一轮：电脑窗的话先发出去，旧回复归旧轮，等完这轮再回，不串线', async () => {
+test('撞上他在回上一轮：玩家的话先发出去，旧回复归旧轮，等完这轮再回她，不串线', async () => {
   const { engine, wakes, replies } = harness();
   for (let i = 1; i <= 8; i += 1) await engine.ingest(line(i));
   assert.equal(wakes.length, 1, '先被自动叫');
@@ -329,4 +329,58 @@ test('设置只接受有效值，空文案不把默认文案抹掉', () => {
   assert.equal(settings.prompts.manual, DEFAULT_PROMPTS.manual);
   assert.equal(settings.trigger.lines, 8);
   assert.equal(settings.trigger.characters, 500);
+});
+
+test('读档了：旧进度日志清空并立刻发校准提醒，当前状态保留，旧轮次挡不住', async () => {
+  const h = harness({ settings: { prompts: DEFAULT_PROMPTS, trigger: { lines: 99, characters: 99_999 }, replyTimeoutMs: 180_000 } });
+  await h.engine.ingest([line(1), { kind: 'state', state: { coins: 226, turn: 2 } }]);
+  h.engine.readNew();
+  const reset = await h.engine.markTimelineReset();
+  assert.equal(reset.ok, true);
+  assert.equal(h.wakes.length, 1, '读档校准是立刻发出的提醒');
+  const read = h.engine.readNew().text;
+  assert.match(read, /读档或让进度回退/);
+  assert.match(read, /只以现在/);
+  assert.equal(read.includes('第 1 句完整的台词'), false, '旧进度不再交给 AI');
+  assert.match(h.engine.readState(), /"coins": 226/, '当前状态不因清旧日志被抹掉');
+  await h.engine.markTimelineReset();
+  assert.equal(h.wakes.length, 2, '上一轮还没回执也必须能再次读档校准');
+});
+
+test('成就只认当前游戏且必须心跳新鲜；切换游戏不串上一款', async () => {
+  const h = harness({ settings: { prompts: DEFAULT_PROMPTS, trigger: { lines: 99, characters: 99_999 }, replyTimeoutMs: 180_000 } });
+  await h.engine.ingest([{ kind: 'state', state: {
+    game: '游戏甲',
+    achievements: { unlocked_count: 1, total_count: 2, unlocked: [{ name: '甲的成就', description: '甲成就说明' }] },
+  } }]);
+  const live = h.engine.readAchievements();
+  assert.match(live, /当前游戏：《游戏甲》/);
+  assert.match(live, /甲的成就：甲成就说明/);
+  assert.match(live, /已解锁成就：1\/2/);
+  assert.equal(h.engine.status().gameState.value.game, '游戏甲');
+  h.advance(21_000);
+  const stale = h.engine.readAchievements();
+  assert.match(stale, /没有识别到正在运行/);
+  assert.equal(stale.includes('甲的成就'), false, '没心跳时不能把旧成就当当前');
+  await h.engine.ingest([{ kind: 'state', state: {
+    game: '游戏乙', achievements: { unlocked_count: 0, total_count: 3, unlocked: [] },
+  } }]);
+  const other = h.engine.readAchievements();
+  assert.match(other, /当前游戏：《游戏乙》/);
+  assert.equal(other.includes('甲的成就'), false, '切换游戏后不显示上一款游戏');
+});
+
+test('可见文字作为普通事件进入 game_read 并计入文字版原来的普通门槛', async () => {
+  const h = harness({ settings: { prompts: DEFAULT_PROMPTS, trigger: { lines: 2, characters: 9999 }, replyTimeoutMs: 180_000 } });
+  await h.engine.ingest([
+    { id: 'visible-1', kind: 'event', tag: 'visible_text', priority: 'normal', text: '更改规则——地狱生命之水' },
+    { id: 'visible-2', kind: 'event', tag: 'visible_text', priority: 'normal', text: '候选酒瓶中会混入地狱生命之水' },
+  ]);
+  assert.equal(h.engine.status().pendingLines, 2);
+  assert.equal(h.wakes.length, 1, '文字版原来够门槛就立即叫，不等静默/冷却');
+  const read = h.engine.readNew().text;
+  assert.match(read, /事件：更改规则——地狱生命之水/);
+  assert.match(read, /候选酒瓶中会混入地狱生命之水/);
+  await h.engine.ingest([{ id: 'visible-1', kind: 'event', tag: 'visible_text', text: '更改规则——地狱生命之水' }]);
+  assert.equal(h.engine.status().unread, 0, '稳定 id 的旧事件不会重复进入未读');
 });

@@ -6,15 +6,33 @@ function lastSeq(entries) {
   return entries.length ? entries[entries.length - 1].seq : 0;
 }
 
-function isUrgent(entries) {
-  return entries.some(entry => entry.kind === 'choice' || entry.kind === 'ending');
+function isMilestone(entry) {
+  return entry.kind === 'ending' || entry.priority === 'milestone';
 }
 
-// The engine owns three separate ideas that must not be conflated:
-//   * readCursor   — text actually handed to the AI by game_read();
-//   * awareCursor  — text the AI was woken about or explicitly chose to skip;
-//   * notifiedCursor — the newest text included in a wake notice.
-// Only readCursor moves when the AI actually reads. Waking never consumes text.
+function isNarrative(entry) {
+  return entry.kind === 'dialogue' || entry.kind === 'narration' || entry.kind === 'system'
+    || (entry.kind === 'event' && entry.priority !== 'minor' && !isMilestone(entry));
+}
+
+// Text games keep their original wake rhythm: a full screen of choices or an
+// ending wakes immediately; ordinary lines count towards the configured quota.
+function isUrgent(entries) {
+  return entries.some(entry => entry.kind === 'choice' || isMilestone(entry));
+}
+
+// Three progress ideas stay separate (same contract as the working text-game
+// companion):
+//   readCursor     — content actually handed to 搭档 by game_read();
+//   awareCursor    — content he was woken about or chose to skip;
+//   notifiedCursor — newest entry included in the most recent wake notice.
+// Waking NEVER consumes text. A round that is still thinking keeps new content
+// unread for the next round.
+//
+// For big games, "recorded" is deliberately much broader than "wake-worthy":
+// routine actions, state snapshots and ordinary choices are kept for reading,
+// but only narrative/events accumulate towards the auto threshold. Auto wake
+// additionally waits for activity to settle and a post-wake cooldown to pass.
 export class CompanionEngine {
   constructor({
     sendWake,
@@ -40,17 +58,19 @@ export class CompanionEngine {
     this.notifiedCursor = Math.min(Math.max(0, Number(state?.notifiedCursor) || 0), max);
     this.autoEnabled = state?.autoEnabled !== false;
     this.activeRound = null; // deliberately not restored after a restart
-    // Her typed messages wait for the current round to finish. They are kept
-    // in the saved state so a restart does not silently lose them.
     this.pendingChats = Array.isArray(state?.pendingChats)
       ? state.pendingChats.filter(text => typeof text === 'string' && text.trim()).slice(0, 20)
       : [];
-    // Messages in this queue were already delivered to Aru while a previous
-    // round was finishing. After that old round settles, the first one becomes
-    // the active chat round without being sent a second time.
     this.announcedChats = Array.isArray(state?.announcedChats)
       ? state.announcedChats.filter(text => typeof text === 'string' && text.trim()).slice(0, 20)
       : [];
+    // A snapshot is what the game adapter last reported as observable NOW. It
+    // is not put in the log and does not move any cursor on its own.
+    this.gameState = state?.gameState && state.gameState.value && typeof state.gameState.value === 'object'
+      ? state.gameState
+      : null;
+    this.lastActivityAt = Number.isFinite(Number(state?.lastActivityAt)) ? Number(state.lastActivityAt) : 0;
+    this.lastAutoWakeAt = Number.isFinite(Number(state?.lastAutoWakeAt)) ? Number(state.lastAutoWakeAt) : 0;
     this.retryAfter = 0;
     this.lastError = '';
     this.lastOutcome = '';
@@ -66,6 +86,9 @@ export class CompanionEngine {
       autoEnabled: this.autoEnabled,
       pendingChats: this.pendingChats.slice(),
       announcedChats: this.announcedChats.slice(),
+      gameState: this.gameState,
+      lastActivityAt: this.lastActivityAt,
+      lastAutoWakeAt: this.lastAutoWakeAt,
     };
   }
 
@@ -74,12 +97,43 @@ export class CompanionEngine {
     if (entries.length) {
       this.readCursor = lastSeq(entries);
       this.awareCursor = Math.max(this.awareCursor, this.readCursor);
-      this.log(`搭档取走 ${entries.length} 条原文，读到进度 ${this.readCursor}`);
+      this.log(`搭档取走 ${entries.length} 条游戏内容，读到进度 ${this.readCursor}`);
     }
     return {
       entries: entries.map(entry => ({ ...entry })),
-      text: entries.length ? formatEntries(entries) : '现在没有新的游戏原文。',
+      text: entries.length ? formatEntries(entries) : '现在没有新的游戏内容。',
     };
+  }
+
+  readState() {
+    if (!this.gameState?.value) return '现在没有读到游戏状态。';
+    return '当前游戏状态（只是报告那一刻的观察，可能与此刻略有差别）：\n'
+      + JSON.stringify(this.gameState.value, null, 2);
+  }
+
+  readAchievements() {
+    const state = this.gameState;
+    const observedAt = Date.parse(state?.at || '');
+    // The game adapter sends a heartbeat every 5 seconds. If those stop, the
+    // game is closed/crashed (or switched) and this old snapshot must not be
+    // presented as the current game's achievements.
+    if (!state?.value || !Number.isFinite(observedAt) || this.now() - observedAt > 20_000) {
+      return '现在没有识别到正在运行、已接入的游戏，读不到当前游戏的成就。';
+    }
+    const game = typeof state.value.game === 'string' && state.value.game ? state.value.game : '当前游戏';
+    const summary = state.value.achievements;
+    if (!summary || !Array.isArray(summary.unlocked)) {
+      return `当前识别到的游戏是《${game}》，但还没有读到它的成就数据（可能没有成就或尚未就绪）。`;
+    }
+    const lines = [`当前游戏：《${game}》`, `已解锁成就：${summary.unlocked_count}/${summary.total_count}`];
+    if (summary.unlocked.length === 0) {
+      lines.push('目前还没有已解锁的成就。');
+    } else {
+      for (const item of summary.unlocked) {
+        lines.push(item.description ? `- ${item.name}：${item.description}` : `- ${item.name}`);
+      }
+    }
+    return lines.join('\n');
   }
 
   unseen() {
@@ -87,7 +141,7 @@ export class CompanionEngine {
   }
 
   normalPending(entries = this.unseen()) {
-    const normal = entries.filter(entry => entry.kind === 'dialogue' || entry.kind === 'narration' || entry.kind === 'system');
+    const normal = entries.filter(isNarrative);
     return {
       lines: normal.length,
       characters: normal.reduce((sum, entry) => sum + textWeight(entry.text), 0),
@@ -125,6 +179,7 @@ export class CompanionEngine {
       this.notifiedCursor = Math.max(this.notifiedCursor, round.notifiedCursor);
       this.retryAfter = 0;
       this.lastError = '';
+      if (round.reason === 'auto') this.lastAutoWakeAt = this.now();
       this.log(`已叫搭档：${round.reason}（${round.prompt}）`);
       return { ok: true, roundId: round.id };
     } catch (error) {
@@ -136,10 +191,32 @@ export class CompanionEngine {
     }
   }
 
-  async ingest(events) {
-    const added = this.story.addEvents(events, this.now);
-    if (added.length) this.log(`记下 ${added.length} 条新原文`);
-    await this.evaluate();
+  async ingest(rawEvents) {
+    const events = Array.isArray(rawEvents) ? rawEvents : [rawEvents];
+    const storyEvents = [];
+    let stateChanged = false;
+    for (const raw of events) {
+      if (raw && raw.kind === 'state') {
+        if (!raw.state || typeof raw.state !== 'object' || Array.isArray(raw.state)) continue;
+        try {
+          const value = JSON.parse(JSON.stringify(raw.state));
+          this.gameState = {
+            value,
+            at: typeof raw.at === 'string' ? raw.at : new Date(this.now()).toISOString(),
+            source: typeof raw.source === 'string' ? raw.source.slice(0, 80) : null,
+          };
+          stateChanged = true;
+        } catch { /* ignore a non-serialisable adapter state */ }
+      } else {
+        storyEvents.push(raw);
+      }
+    }
+    const added = this.story.addEvents(storyEvents, this.now);
+    if (added.length) {
+      this.lastActivityAt = this.now();
+      this.log(`记下 ${added.length} 条游戏内容`);
+    }
+    if (added.length || stateChanged) await this.evaluate();
     return added;
   }
 
@@ -149,11 +226,9 @@ export class CompanionEngine {
       return;
     }
     if (this.announcedChats.length) {
-      // The Host message was already delivered during the previous round.
-      // Now wait for the delayed reply to it; do not send it again.
       const said = this.announcedChats.shift();
       this.activeRound = this._newRound('chat', this.settings.prompts.chatPrefix + said);
-      this.log('上一轮收尾了，开始等那条电脑窗消息的回复');
+      this.log('上一轮收尾了，开始等玩家那条电脑窗消息的回复');
       return;
     }
     if (this.now() < this.retryAfter) return;
@@ -168,7 +243,7 @@ export class CompanionEngine {
   }
 
   async askToLook() {
-    if (this.activeRound) return { ok: false, error: '搭档还在回应上一轮。' };
+    if (this.activeRound) return { ok: false, error: '他还在回应上一轮。' };
     if (this.now() < this.retryAfter) return { ok: false, error: '刚才没叫醒，稍微等一下再试。' };
     return this._deliver(this._newRound('manual', this.settings.prompts.manual));
   }
@@ -178,9 +253,8 @@ export class CompanionEngine {
     if (!said) throw new Error('不能发送空消息。');
     if (said.length > 4000) throw new Error('这条消息太长了，分几次发吧。');
     // A collision must not misattribute the old round's delayed game_reply to
-    // her new message. Send her message immediately for priority, but keep the
-    // old round active; after it settles, announcedChats becomes the chat round
-    // without sending the message twice. Only further messages wait in line.
+    // her new message. Send her message immediately, keep the old round active
+    // for its reply, then start waiting for this chat answer without resending.
     if (this.activeRound) {
       if (this.activeRound.reason !== 'chat' && this.announcedChats.length === 0 && this.pendingChats.length === 0) {
         try {
@@ -233,7 +307,7 @@ export class CompanionEngine {
   async quiet() {
     if (!this.activeRound) return { ok: false, error: '现在没有等待回应的陪玩轮次。' };
     if (this.activeRound.reason === 'chat') {
-      return { ok: false, error: '这是玩家在电脑聊天窗和你说话，请用 game_reply 回传回复。' };
+      return { ok: false, error: '这是她在电脑聊天窗和你说话，请用 game_reply 回传回复。' };
     }
     const round = this.activeRound;
     this._finishLookRound();
@@ -261,8 +335,46 @@ export class CompanionEngine {
     this.log(this.autoEnabled ? '自动叫你：开' : '自动叫你：关');
   }
 
-  updateSettings(patch) {
-    this.settings = normalizeSettings(patch);
+  // The game can roll back to an older save (or the player can load a save).
+  // Local story logs/cursors belong to the abandoned timeline, so throw them
+  // away and wake the same companion with an explicit correction. His memory
+  // in Aru is not locally erasable; the notice tells him clearly not to rely
+  // on the later progress he saw before the rollback.
+  async markTimelineReset() {
+    // This is an explicit correction from the player. Never let a stale or
+    // unanswered round block it: that old round belongs to the abandoned
+    // timeline anyway.
+    this.activeRound = null;
+    this.story = new StoryLog({});
+    this.readCursor = 0;
+    this.awareCursor = 0;
+    this.notifiedCursor = 0;
+    this.pendingChats = [];
+    this.announcedChats = [];
+    this.lastAutoWakeAt = 0;
+    this.retryAfter = 0;
+    const noticeId = 'timeline-reset-' + this.makeId();
+    this.story.addEvents([{
+      id: noticeId,
+      kind: 'event',
+      priority: 'milestone',
+      tag: 'timeline_reset',
+      text: '玩家刚刚读档或让进度回退了。请把刚才聊天里那些比当前存档更靠后的进度全部当作没有发生，只以现在和之后从 game_read 读到的新内容为准。不要继续拿作废进度来陪她，也不要解释这段内部提醒。',
+    }], this.now);
+    this.lastActivityAt = this.now();
+    this.log('玩家点了“读档了”：清掉旧进度日志，提醒搭档以当前进度为准');
+    await this.evaluate();
+    return { ok: true };
+  }
+
+  updateSettings(patch = {}) {
+    const merged = {
+      ...this.settings,
+      ...patch,
+      prompts: { ...this.settings.prompts, ...(patch.prompts || {}) },
+      trigger: { ...this.settings.trigger, ...(patch.trigger || {}) },
+    };
+    this.settings = normalizeSettings(merged);
   }
 
   status() {
@@ -285,6 +397,9 @@ export class CompanionEngine {
       lastError: this.lastError,
       lastOutcome: this.lastOutcome || null,
       queuedChats: this.pendingChats.length + this.announcedChats.length,
+      lastActivityAt: this.lastActivityAt || null,
+      lastAutoWakeAt: this.lastAutoWakeAt || null,
+      gameState: this.gameState,
     };
   }
 }

@@ -62,6 +62,7 @@
               </svg>
               <span>叫搭档来看</span>
             </button>
+            <button class="look-button" id="reloadButton" type="button" title="读档或进度回退后点它，旧进度作废">读档了</button>
             <button class="toggle" id="autoToggle" type="button" aria-pressed="true">
               <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
               <span>自动叫醒</span>
@@ -175,7 +176,7 @@
         railFill: $('railFill'), presenceText: $('presenceText'), connectionNotice: $('connectionNotice'),
         connectionNoticeText: $('connectionNoticeText'), connectionNoticeButton: $('connectionNoticeButton'),
         chatScroll: $('chatScroll'), chat: $('chat'), emptyState: $('emptyState'),
-        messageInput: $('messageInput'), sendButton: $('sendButton'), lookButton: $('lookButton'),
+          messageInput: $('messageInput'), sendButton: $('sendButton'), lookButton: $('lookButton'), reloadButton: $('reloadButton'),
         autoToggle: $('autoToggle'), statusText: $('statusText'), settingsDialog: $('settingsDialog'),
         openSettings: $('openSettings'), closeSettings: $('closeSettings'), promptAuto: $('promptAuto'),
         promptManual: $('promptManual'), promptChatPrefix: $('promptChatPrefix'), thresholdLines: $('thresholdLines'),
@@ -380,6 +381,20 @@
         }
       }
 
+      async function reloadTimeline() {
+        if (!confirm('告诉搭档刚才读档／进度回退了，之前看到的较后进度作废，以现在为准？')) return;
+        els.reloadButton.disabled = true;
+        try {
+          await api('/api/timeline/reset', { method: 'POST', body: '{}' });
+          toast('已经告诉搭档：旧进度作废，以现在的存档为准。');
+          await refresh();
+        } catch (error) {
+          toast(error.message, 'error');
+        } finally {
+          els.reloadButton.disabled = false;
+        }
+      }
+
       async function toggleAuto() {
         const next = els.autoToggle.getAttribute('aria-pressed') !== 'true';
         try {
@@ -503,6 +518,7 @@
         }
       });
       els.lookButton.addEventListener('click', manualLook);
+      els.reloadButton.addEventListener('click', reloadTimeline);
       els.autoToggle.addEventListener('click', toggleAuto);
       els.openSettings.addEventListener('click', openSettings);
       els.connectionNoticeButton.addEventListener('click', openSettings);

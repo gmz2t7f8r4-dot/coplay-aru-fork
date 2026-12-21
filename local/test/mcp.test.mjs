@@ -39,7 +39,9 @@ test('initialize 会告诉搭档三种情境怎么写，工具齐全', async () 
   assert.match(init.result.instructions, /game_reply/);
 
   const listed = await handleOne({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.deepEqual(listed.result.tools.map(tool => tool.name), ['game_read', 'game_screenshot', 'game_reply', 'game_quiet']);
+  assert.deepEqual(listed.result.tools.map(tool => tool.name), [
+    'game_read', 'game_screenshot', 'game_achievements', 'game_reply', 'game_quiet',
+  ]);
   assert.equal(engine.autoEnabled, true);
 });
 
@@ -129,7 +131,7 @@ test('Streamable HTTP：健康检查不要钥匙，MCP 要 Bearer；支持批量
     const body = await response.json();
     assert.equal(body.length, 2);
     assert.equal(body[0].id, 'init');
-    assert.equal(body[1].result.tools.length, 4);
+  assert.equal(body[1].result.tools.length, 5);
 
     const sse = await fetch(base + '/mcp', {
       method: 'POST',

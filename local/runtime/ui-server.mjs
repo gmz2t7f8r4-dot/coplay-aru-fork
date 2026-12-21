@@ -156,6 +156,12 @@ export function createUiServer({
         return json(res, result.ok ? 200 : 409, result);
       }
 
+      if (req.method === 'POST' && url.pathname === '/api/timeline/reset') {
+        const result = await engine.markTimelineReset();
+        await persist();
+        return json(res, result.ok ? 200 : 409, result);
+      }
+
       if (req.method === 'POST' && url.pathname === '/api/auto') {
         const body = await readJson(req);
         engine.setAutoEnabled(Boolean(body?.enabled));
