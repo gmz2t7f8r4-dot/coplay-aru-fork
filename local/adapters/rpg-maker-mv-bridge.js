@@ -14,6 +14,12 @@
     }
     if (!fs) return;
 
+    var emittedTextKeys = {};
+
+    function dedupeKey(value) {
+        return String(value === null || typeof value === 'undefined' ? '' : value).replace(/\s+/g, '');
+    }
+
     function send(events) {
         if (!events || !events.length) return;
         try {
@@ -22,6 +28,10 @@
                 source: 'rpgmaker',
                 events: events
             }) + '\n', 'utf8');
+            for (var i = 0; i < events.length; i++) {
+                var key = dedupeKey(events[i] && events[i].text);
+                if (key) emittedTextKeys[key] = true;
+            }
         } catch (error) {
             // Never interrupt the game if the observation file is unavailable.
         }
@@ -108,6 +118,181 @@
         }
         send(events);
     }
+
+    // ------------------------------------------------------------------
+    // RPG Maker draws almost every UI text onto a window's contents Bitmap.
+    // Capture the text the engine is actually drawing, then include only the
+    // bitmaps of windows that are currently visible in the active scene.
+    // This catches help windows, menu lists, item/skill descriptions, map
+    // prompts, book windows and other non-message text without OCR or reading
+    // hidden data tables.
+    // ------------------------------------------------------------------
+    var drawCallDepth = 0;
+
+    function rememberBitmapText(bitmap, text, x, y) {
+        if (!bitmap || text === null || typeof text === 'undefined') return;
+        var raw = String(text);
+        if (!raw) return;
+        var list = bitmap.__coplayDrawnTexts;
+        if (!list) {
+            list = [];
+            bitmap.__coplayDrawnTexts = list;
+        }
+        var px = Number(x) || 0;
+        var py = Number(y) || 0;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].text === raw && list[i].x === px && list[i].y === py) return;
+        }
+        list.push({ text: raw, x: px, y: py });
+        if (list.length > 200) list.splice(0, list.length - 200);
+    }
+
+    var originalBitmapClearRect = Bitmap.prototype.clearRect;
+    Bitmap.prototype.clearRect = function (x, y, width, height) {
+        var result = originalBitmapClearRect.apply(this, arguments);
+        try {
+            var list = this.__coplayDrawnTexts;
+            if (list && list.length) {
+                if (x <= 0 && y <= 0 && x + width >= this.width && y + height >= this.height) {
+                    this.__coplayDrawnTexts = [];
+                } else {
+                    var kept = [];
+                    for (var i = 0; i < list.length; i++) {
+                        var item = list[i];
+                        if (item.x >= x && item.x < x + width && item.y >= y && item.y < y + height) continue;
+                        kept.push(item);
+                    }
+                    this.__coplayDrawnTexts = kept;
+                }
+            }
+        } catch (error) {}
+        return result;
+    };
+
+    var originalDrawText = Window_Base.prototype.drawText;
+    Window_Base.prototype.drawText = function (text, x, y) {
+        drawCallDepth++;
+        var result;
+        try {
+            result = originalDrawText.apply(this, arguments);
+        } finally {
+            drawCallDepth--;
+        }
+        if (drawCallDepth === 0) rememberBitmapText(this.contents, text, x, y);
+        return result;
+    };
+
+    var originalDrawTextEx = Window_Base.prototype.drawTextEx;
+    Window_Base.prototype.drawTextEx = function (text, x, y) {
+        drawCallDepth++;
+        var result;
+        try {
+            result = originalDrawTextEx.apply(this, arguments);
+        } finally {
+            drawCallDepth--;
+        }
+        if (drawCallDepth === 0) rememberBitmapText(this.contents, text, x, y);
+        return result;
+    };
+
+    var originalBitmapDrawText = Bitmap.prototype.drawText;
+    Bitmap.prototype.drawText = function (text, x, y) {
+        var result = originalBitmapDrawText.apply(this, arguments);
+        if (drawCallDepth === 0) rememberBitmapText(this, text, x, y);
+        return result;
+    };
+
+    function cleanVisibleText(win, raw) {
+        var value = String(raw === null || typeof raw === 'undefined' ? '' : raw);
+        try {
+            if (win && typeof win.convertEscapeCharacters === 'function') {
+                value = win.convertEscapeCharacters(value);
+            }
+        } catch (error) {}
+        value = value.replace(/\x1b(?:[A-Za-z]+(?:\[[^\]]*\])?|[\s\S])/g, '');
+        value = value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
+        return plainText(value).replace(/<[^>]+>/g, '');
+    }
+
+    function windowIsVisible(win) {
+        if (!win || !win.contents) return false;
+        if (typeof win.width !== 'number' || typeof win.height !== 'number') return false;
+        if (win.width <= 0 || win.height <= 0) return false;
+        if (typeof win.openness === 'number' && win.openness <= 0) return false;
+        if (typeof win.opacity === 'number' && win.opacity <= 0) return false;
+        if (typeof win.contentsOpacity === 'number' && win.contentsOpacity <= 0) return false;
+        for (var node = win; node; node = node.parent) {
+            if (node.visible === false) return false;
+            if (typeof node.alpha === 'number' && node.alpha <= 0.01) return false;
+        }
+        var x = 0;
+        var y = 0;
+        for (var n = win; n; n = n.parent) {
+            x += Number(n.x) || 0;
+            y += Number(n.y) || 0;
+        }
+        var width = (window.Graphics && Graphics.width) || 816;
+        var height = (window.Graphics && Graphics.height) || 624;
+        return x < width && y < height && x + win.width > 0 && y + win.height > 0;
+    }
+
+    function isAlreadyLoggedWindow(win) {
+        try {
+            if (typeof Window_Message !== 'undefined' && win instanceof Window_Message) return true;
+            if (typeof Window_ChoiceList !== 'undefined' && win instanceof Window_ChoiceList) return true;
+        } catch (error) {}
+        return false;
+    }
+
+    var lastVisibleKeys = {};
+
+    function scanVisibleText() {
+        var scene = window.SceneManager && SceneManager._scene;
+        var layer = scene && scene._windowLayer;
+        if (!layer || !layer.children) {
+            lastVisibleKeys = {};
+            return;
+        }
+
+        var current = {};
+        var newEvents = [];
+        for (var wi = 0; wi < layer.children.length; wi++) {
+            var win = layer.children[wi];
+            if (!win || !win._isWindow) continue;
+            if (isAlreadyLoggedWindow(win)) continue;
+            try {
+                if (!windowIsVisible(win)) continue;
+            } catch (error) {
+                continue;
+            }
+            var bitmap = win.contents;
+            var list = bitmap && bitmap.__coplayDrawnTexts;
+            if (!list || !list.length) continue;
+            var ordered = list.slice().sort(function (a, b) {
+                return (a.y - b.y) || (a.x - b.x);
+            });
+            for (var i = 0; i < ordered.length && newEvents.length < 180; i++) {
+                var value = cleanVisibleText(win, ordered[i].text);
+                var key = dedupeKey(value);
+                if (!key || current[key]) continue;
+                current[key] = true;
+                if (!lastVisibleKeys[key] && !emittedTextKeys[key]) {
+                    newEvents.push({
+                        kind: 'event',
+                        tag: 'visible_text',
+                        priority: 'normal',
+                        text: value
+                    });
+                }
+            }
+        }
+        lastVisibleKeys = current;
+        if (newEvents.length) send(newEvents);
+    }
+
+    window.setInterval(function () {
+        try { scanVisibleText(); } catch (error) {}
+    }, 300);
 
     var originalStartMessage = Window_Message.prototype.startMessage;
     Window_Message.prototype.startMessage = function () {
