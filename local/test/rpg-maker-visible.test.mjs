@@ -103,4 +103,49 @@ test('RPG Maker 屏幕文字只取当前可见窗口，清屏换页，并避开�
   scene._windowLayer.children.push(message);
   tick();
   assert.equal(visibleEvents().some(event => event.text === '这句已经由对话桥发出'), false, '对话窗不重复当可见文字发');
+
+  // VN_MessageUI only reports isSkipForcing() for already-read text while
+  // skipping; unread text stops skip before it is reported.
+  const skipState = { read: true };
+  sandbox.VN_MessageUI = { isSkipForcing: () => skipState.read };
+  sandbox.$gameMessage = {
+    text: '',
+    _ssSpeakerRaw: '甲',
+    ssSourceText() { return this.text; },
+  };
+  const allEvents = () => writes.flatMap(record => record.events);
+  const baseCount = allEvents().length;
+
+  sandbox.$gameMessage.text = '旧的已读第一句';
+  message.startMessage();
+  sandbox.$gameMessage.text = '旧的已读第二句';
+  message.startMessage();
+  assert.equal(allEvents().length, baseCount, '已读跳过中的文字不发任何事件');
+
+  skipState.read = false;
+  sandbox.$gameMessage.text = '真正的新支线台词';
+  message.startMessage();
+  let added = allEvents().slice(baseCount);
+  assert.equal(added[0].kind, 'event');
+  assert.equal(added[0].tag, 'replay_anchor');
+  assert.equal(added[0].priority, 'minor');
+  assert.match(added[0].text, /读档定位/);
+  assert.match(added[0].text, /旧的已读第一句/);
+  assert.match(added[0].text, /旧的已读第二句/);
+  assert.equal(added[1].kind, 'dialogue');
+  assert.equal(added[1].text, '真正的新支线台词');
+
+  const choiceBase = allEvents().length;
+  skipState.read = true;
+  sandbox.$gameMessage.text = '跳过后停在选项前的一句已读';
+  message.startMessage();
+  skipState.read = false;
+  sandbox.$gameMessage._ssChoicesRaw = ['继续看', '换个选择'];
+  new Window_ChoiceList().start();
+  added = allEvents().slice(choiceBase);
+  assert.equal(added[0].tag, 'replay_anchor', '定位先于选项');
+  assert.deepEqual(added.slice(1).map(event => [event.kind, event.text]), [
+    ['choice', '继续看'],
+    ['choice', '换个选择'],
+  ]);
 });

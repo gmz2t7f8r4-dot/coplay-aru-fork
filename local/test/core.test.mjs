@@ -384,3 +384,18 @@ test('可见文字作为普通事件进入 game_read 并计入文字版原来的
   await h.engine.ingest([{ id: 'visible-1', kind: 'event', tag: 'visible_text', text: '更改规则——地狱生命之水' }]);
   assert.equal(h.engine.status().unread, 0, '稳定 id 的旧事件不会重复进入未读');
 });
+
+test('读档定位是 minor 上下文：可被 game_read 看到，但不计门槛也不单独叫醒', async () => {
+  const h = harness();
+  await h.engine.ingest([{
+    kind: 'event',
+    tag: 'replay_anchor',
+    priority: 'minor',
+    text: '【读档定位｜已读回看，不是新剧情】\n甲：上一句\n甲：这一句',
+  }]);
+  assert.equal(h.wakes.length, 0, '定位不会单独叫醒');
+  assert.equal(h.engine.status().pendingLines, 0, '定位不计普通门槛');
+  const read = h.engine.readNew().text;
+  assert.match(read, /读档定位/);
+  assert.match(read, /甲：这一句/);
+});

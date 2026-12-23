@@ -61,6 +61,8 @@ namespace CoplayMonthBridge
         private float _nextAchievementPollAt;
         private bool _achievementBaselineReady;
         private readonly HashSet<string> _unlockedAchievementIds = new HashSet<string>();
+        private readonly List<string> _replayTail = new List<string>();
+        private string _lastReplayKey = "";
 
         private bool _writeErrorLogged;
         private static readonly FieldInfo PopupTextsField = typeof(Popup).GetField(
@@ -117,6 +119,23 @@ namespace CoplayMonthBridge
             _emptySince = -1f;
 
             string key = speaker + "\u0001" + text;
+            if (IsSkippingReadDialogue(dialog))
+            {
+                // Quick-skip is passing this already-read line. Keep only a
+                // short tail for a re-anchor when skip stops; do not send it
+                // as a new story event and do not let the visible-text scanner
+                // pick the same text up either.
+                _pendingKey = "";
+                _lastEmittedKey = key;
+                if (key != _lastReplayKey)
+                {
+                    _lastReplayKey = key;
+                    RememberReplayLine(speaker, text);
+                }
+                return;
+            }
+            _lastReplayKey = "";
+
             if (key == _lastEmittedKey)
             {
                 _pendingKey = "";
@@ -133,9 +152,61 @@ namespace CoplayMonthBridge
             if (Time.unscaledTime - _pendingSince < 0.28f) return;
 
             string kind = _pendingSpeaker == null ? "narration" : "dialogue";
+            FlushReplayAnchor();
             WriteEvent(kind, _pendingSpeaker, _pendingText);
             _lastEmittedKey = key;
             _pendingKey = "";
+        }
+
+        private static bool IsSkippingReadDialogue(Dialog dialog)
+        {
+            try
+            {
+                if (dialog == null || dialog.GameSpeed != Dialog.EGameSpeed.Skip) return false;
+                if (dialog.Pro == null || DataManager.Global == null) return false;
+                return DataManager.Global.IsRead(dialog.Pro.Id);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void RememberReplayLine(string speaker, string text)
+        {
+            string line = string.IsNullOrEmpty(speaker) ? text : speaker + "：" + text;
+            _replayTail.Add(line);
+            while (_replayTail.Count > 6) _replayTail.RemoveAt(0);
+            while (_replayTail.Count > 1)
+            {
+                int total = 0;
+                for (int i = 0; i < _replayTail.Count; i++) total += _replayTail[i].Length + 1;
+                if (total <= 600) break;
+                _replayTail.RemoveAt(0);
+            }
+            // These lines are deliberately not new story content. Keep them
+            // out of the visible-text scanner as well.
+            string key = TextKey(text);
+            if (key.Length > 0) _emittedTextKeys.Add(key);
+            string speakerKey = TextKey(speaker);
+            if (speakerKey.Length > 0) _emittedTextKeys.Add(speakerKey);
+        }
+
+        private void FlushReplayAnchor()
+        {
+            if (_replayTail.Count == 0) return;
+            string text = "【读档定位｜已读回看，不是新剧情】\n" + string.Join("\n", _replayTail.ToArray());
+            _replayTail.Clear();
+            Write(new List<Dictionary<string, object>>
+            {
+                new Dictionary<string, object>
+                {
+                    { "kind", "event" },
+                    { "tag", "replay_anchor" },
+                    { "priority", "minor" },
+                    { "text", text },
+                },
+            });
         }
 
         private void WatchChoices(Dialog dialog)
@@ -188,6 +259,7 @@ namespace CoplayMonthBridge
                     { "text", label },
                 });
             }
+            FlushReplayAnchor();
             Write(events);
             _lastChoiceKey = key;
             _pendingChoiceKey = "";
@@ -253,6 +325,7 @@ namespace CoplayMonthBridge
         {
             _pendingKey = "";
             _lastEmittedKey = "";
+            _lastReplayKey = "";
             _emptySince = -1f;
         }
 

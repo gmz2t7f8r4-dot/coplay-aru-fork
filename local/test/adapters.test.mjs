@@ -37,6 +37,10 @@ test('Ren\'Py 桥是只新增一份文件，重复安装不重复，卸载连同
     assert.match(generated, /renpy\.exports\.display_menu = _coplay_display_menu/);
     assert.match(generated, /renpy\.store\.menu = _coplay_display_menu/);
     assert.match(generated, /game-events\.jsonl/);
+    assert.match(generated, /def _coplay_is_read_skip/);
+    assert.match(generated, /renpy\.is_skipping\(\)/);
+    assert.match(generated, /seen_current\(True\)/);
+    assert.match(generated, /"tag": "replay_anchor"/);
     assert.equal(await readFile(join(dir, 'game', 'script.rpy'), 'utf8'), original, '游戏剧本原文件不被改动');
     const second = await installRenpyBridge({ gameDir: dir, eventFile });
     assert.equal(second.changed, false);

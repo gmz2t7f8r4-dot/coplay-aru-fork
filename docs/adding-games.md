@@ -33,6 +33,23 @@
 - **读档/回退**：电脑窗的 **“读档了”** 按钮已实现，调用 `/api/timeline/reset`。它能直接作废未回执旧轮次、清旧日志、保留当前状态并立刻发校准提醒。适配器若能检测游戏加载完成，也可以补一条 `{ "kind": "event", "tag": "timeline_reset", "priority": "milestone", "text": "…读档或进度回退了…" }`；没有该标志就靠按钮。旧字段常在场景切换后残留，要跟当前可见界面一起校验，不能把旧值当现在。
 - **唤醒规则不要从别的非文字游戏照抄**：文字游戏版保留 8 条或 400 字门槛、选项/结局立即叫醒，不额外要静默等待或冷却。可见文字事件按普通事件计门槛，成就不单独叫醒。
 
+## 跳过已读与读档定位
+
+文字游戏常要读档换选项，玩家会用 Skip 快速跳过已读旧文。**已读回放不是新剧情**：不送进 `game_read` 的未读队列、不计 8 条/400 字门槛、不触发自动叫醒。也不要用文字哈希/前缀去猜已读——像“……”这样的短句会正常重复出现；**只信游戏自己的已读标记 + 跳过状态**。
+
+- **跳过中且当前句已读**：记进一个本地尾部缓存就够，不发普通事件。尾部只留最近约 6 条、最多约 600 字；整段回放不灌给搭档。若通用可见文字扫描也可能看到同一段，要一并压住，避免从别的通道漏出来。
+- **跳过停下时**：在接下来的一条正常事件（未读台词、选项或玩家手动停止后的下一段）之前，先发一条 `replay_anchor` 定位：`{ "kind": "event", "tag": "replay_anchor", "priority": "minor", "text": "【读档定位｜已读回看，不是新剧情】\n…缓存尾部…" }`。它进入 `game_read`，但 `priority: minor` 不计门槛、不单独叫醒；紧接其后的真正新内容照原来的普通事件/8 条或 400 字规则。
+- **“读档了”仍照旧**：清旧进度日志并立刻提醒旧进度作废。它和“跳过旧文不重复喂”不冲突：定位只用于让新内容接得上，不是让 AI 把旧剧情当现在。
+- **定位从当前可见的旧文尾部取**，不读整本历史、隐藏数据或存档文件。没有跳过键/已读标记的游戏不用加这套逻辑。
+
+三款桥的实际入口（都还没完整实机验证）：
+
+- **Ren'Py（WelcomeHome 本篇）**：角色回调里看 `renpy.is_skipping()` 和 `renpy.game.context().seen_current(True)`；回调在句子显示前跑，`seen_current(True)` 为真表示此前读过。不能只看 `is_skipping()`——按住 Ctrl 的慢跳过在第一句未读上可能仍为真，必须同时要求“已读”。`preferences.skip_unseen` 可以开启跳过未读；用逐句 `seen_current` 判断，未读那类仍要送正常事件。快速跳过的快路径可能 `renpy.is_skipping()` 在回调前已被清掉，此时自然不会被缓存。弹出选项前（`display_menu` 包装里）也先刷新定位，避免停在选项时丢上下文。见 `local/adapters/renpy.mjs`。
+- **月华（Unity）**：条件是 `Dialog.GameSpeed == Dialog.EGameSpeed.Skip`（不要误算 `Auto` 或玩家点一下的 `Skip1`）且 `DataManager.Global.IsRead(dialog.Pro.Id)`。月华另有 `SkipType` 开关，打开时会连未读也能跳，所以不能只看正在 Skip，必须逐句看 `IsRead`；未读依旧当新内容。它的对话桥原本要等 0.28 秒显示稳定才发，快速跳过会等不到——跳过中的已读句要在第一次看到时就收进缓存；停跳后的正常新句仍走原来的稳定等待，并在发它之前先发定位。见 `local/adapters/unity-month/Plugin.cs`。
+- **RPG Maker MV（WelcomeHome2）**：在 `Window_Message.prototype.startMessage` 的日志入口检查 `VN_MessageUI.isSkipForcing()`；它就是“正在 Skip 且当前对话已读（`VN.currentRead()`）”。为真时只缓存并返回，不写事件；为假时先刷新定位、再照原桥发对话。选项那边在 `logChoices` 发选项前也先刷新定位。屏幕文字扫描本来就跳过 `Window_Message`，不会从可见文字通道重发。见 `local/adapters/rpg-maker-mv-bridge.js`。
+
+离线验证：核心测试覆盖 `replay_anchor` 的 `priority: minor` 能进 `game_read` 但不计门槛、不单独叫醒；RPG Maker 的假窗口测试模拟 `VN.isSkipForcing()` 连跳两句已读时不产生任何事件，停到新句时事件顺序是“定位(anchor) → 新台词”，停到选项前时是“定位 → 选项”。Ren'Py 生成了跳过/已读判断和定位再刷新，月华编译通过。三款仍需分别实机核对。
+
 ## 事件文件路径怎么定
 
 桥要写的 JSONL 文件不是游戏存档，而是给陪玩服务读的本地事件。**路径由安装时决定，不要把作者机器上的绝对路径写进公共源码、README 或例子。**

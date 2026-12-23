@@ -15,6 +15,7 @@
     if (!fs) return;
 
     var emittedTextKeys = {};
+    var replayTail = [];
 
     function dedupeKey(value) {
         return String(value === null || typeof value === 'undefined' ? '' : value).replace(/\s+/g, '');
@@ -95,11 +96,49 @@
         return out;
     }
 
+    function isReadSkip() {
+        try {
+            var VN = window.VN_MessageUI;
+            return !!(VN && typeof VN.isSkipForcing === 'function' && VN.isSkipForcing());
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function rememberReplayLine(speaker, text) {
+        var line = speaker ? speaker + '：' + text : text;
+        replayTail.push(line);
+        if (replayTail.length > 6) replayTail.shift();
+        while (replayTail.length > 1) {
+            var total = 0;
+            for (var i = 0; i < replayTail.length; i++) total += replayTail[i].length + 1;
+            if (total <= 600) break;
+            replayTail.shift();
+        }
+    }
+
+    function flushReplayAnchor() {
+        if (!replayTail.length) return;
+        var lines = replayTail.slice();
+        replayTail = [];
+        send([{
+            kind: 'event',
+            tag: 'replay_anchor',
+            priority: 'minor',
+            text: '【读档定位｜已读回看，不是新剧情】\n' + lines.join('\n')
+        }]);
+    }
+
     function logMessage(win) {
         var msg = window.$gameMessage;
         if (!msg) return;
         var parsed = cleanMessages(msg);
         if (!parsed.text) return;
+        if (isReadSkip()) {
+            rememberReplayLine(parsed.name, parsed.text);
+            return;
+        }
+        flushReplayAnchor();
         send([{
             kind: parsed.name ? 'dialogue' : 'narration',
             speaker: parsed.name,
@@ -116,6 +155,7 @@
         for (var i = 0; i < labels.length; i++) {
             events.push({ kind: 'choice', text: labels[i] });
         }
+        flushReplayAnchor();
         send(events);
     }
 
@@ -314,6 +354,7 @@
         try {
             var labels = readChoices(this);
             if (labels.length > Number(index)) {
+                flushReplayAnchor();
                 send([{ kind: 'selected', text: labels[Number(index)] }]);
             }
         } catch (error) {}
